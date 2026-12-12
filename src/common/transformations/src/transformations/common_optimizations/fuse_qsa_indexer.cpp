@@ -501,7 +501,7 @@ bool same_epsilon(double rms_epsilon, float indexer_epsilon, const ov::element::
     if (rms_epsilon == static_cast<double>(indexer_epsilon)) {
         return true;
     }
-    return rms_type == ov::element::f16 &&
+    return rms_type == ov::element::f16 && (rms_epsilon == 0.0) == (indexer_epsilon == 0.0f) &&
            rms_epsilon == static_cast<double>(static_cast<float>(ov::float16(indexer_epsilon)));
 }
 
