@@ -98,7 +98,8 @@ struct GraphOptions {
     int64_t rms_axis = -1;
     int64_t query_rope_axis = 1;
     int64_t query_rotary_dim = 0;
-    float query_epsilon = 0;  // 0 is the QSAPrepare epsilon
+    std::optional<float> query_epsilon;  // nullopt uses indexer_epsilon
+    float indexer_epsilon = 1e-6f;
     int64_t rotary_dim = 0;   // 0 is the whole head
     bool dynamic_query_heads = false;
     bool dynamic_head_size = false;
@@ -190,7 +191,7 @@ SharedGraph make_shared_graph(const GraphOptions& o) {
     if (o.add_index_weights) {
         g.index_weights = parameter(o.precision, PartialShape{batch, query_sequence, heads});
     }
-    const auto rms_epsilon = o.query_epsilon != 0 ? o.query_epsilon : epsilon;
+    const auto rms_epsilon = o.query_epsilon.value_or(o.indexer_epsilon);
     const auto rms =
         o.decomposed_query ? decomposed_rms(g.raw_query, o.rms_axis, rms_epsilon)
         : o.affine_query
@@ -282,7 +283,7 @@ std::shared_ptr<Model> getModel(const GraphOptions& o) {
                                                            g.incomplete_keys,
                                                            g.incomplete_rope,
                                                            key_block_size,
-                                                           epsilon);
+                                                           o.indexer_epsilon);
     std::shared_ptr<v17::SparseAttentionIndexer> indexer;
     if (o.add_index_weights) {
         indexer = std::make_shared<v17::SparseAttentionIndexer>(g.query,
@@ -386,7 +387,7 @@ std::shared_ptr<Model> getModelRef(const GraphOptions& o) {
     config.num_selection_heads = 1;
     config.indexer_rotary_dim = rotary;
     config.indexer_head_dim = head_size;
-    config.epsilon = epsilon;
+    config.epsilon = o.indexer_epsilon;
     config.scale = 1.0f / std::sqrt(static_cast<float>(head_size));
     config.query_norm = o.query_fusion == QueryFusion::Full;
     config.query_rope = o.query_fusion != QueryFusion::None;
@@ -466,6 +467,11 @@ const std::vector<GraphOptions> fused_cases{
     with("f16",
          [](GraphOptions& o) {
              o.precision = element::f16;
+         }),
+    with("f16_rounded_query_epsilon",
+         [](GraphOptions& o) {
+             o.precision = element::f16;
+             o.query_epsilon = static_cast<float>(ov::float16(epsilon));
          }),
     with("dynamic_batch_and_sequence_without_symbols",
          [](GraphOptions& o) {
@@ -653,6 +659,13 @@ const std::vector<GraphOptions> partially_fused_cases{
          [](GraphOptions& o) {
              o.query_fusion = QueryFusion::RoPE;
              o.query_epsilon = std::nextafter(epsilon, 2 * epsilon);
+         }),
+    with("f16_subnormal_underflow_to_zero_query_epsilon",
+         [](GraphOptions& o) {
+             o.precision = element::f16;
+             o.query_fusion = QueryFusion::RoPE;
+             o.indexer_epsilon = 1e-8f;
+             o.query_epsilon = 0.0f;
          }),
 };
 
