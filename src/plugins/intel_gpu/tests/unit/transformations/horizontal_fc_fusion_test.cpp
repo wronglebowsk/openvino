@@ -1535,6 +1535,8 @@ std::shared_ptr<ov::Model> make_gated_mlp_model(bool fused_mlp,
     return std::make_shared<ov::Model>(outputs, params);
 }
 
+}  // namespace
+
 class ApplyGatedMLPTransformationsPipeline : public ov::pass::ModelPass {
 public:
     OPENVINO_MODEL_PASS_RTTI("ApplyGatedMLPTransformationsPipeline");
@@ -1552,8 +1554,6 @@ private:
     ov::intel_gpu::ExecutionConfig m_config;
     std::shared_ptr<ov::intel_gpu::RemoteContextImpl> m_context;
 };
-
-}  // namespace
 
 class FullyConnectedHorizontalFusionGatedMLPPipeline : public testing::WithParamInterface<bool>, public TransformationTestsF {};
 
