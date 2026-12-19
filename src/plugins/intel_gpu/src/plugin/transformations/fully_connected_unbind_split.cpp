@@ -376,7 +376,7 @@ FullyConnectedUnbindSplit::FullyConnectedUnbindSplit() {
                                                 consumers_count(1) && ov::pass::pattern::op::Predicate(bias_add_sliceable, "bias_add_sliceable"),
                                                 {{"auto_broadcast", "numpy"}});
     const auto splittable = ov::pass::pattern::op::Predicate(
-        [OV_CAPTURE_CPY_AND_THIS](const ov::Output<ov::Node>& output) {
+        [=, this](const ov::Output<ov::Node>& output) {
             return read_split(output,
                               [this](const std::shared_ptr<const ov::Node>& node) {
                                   return transformation_callback(node);
