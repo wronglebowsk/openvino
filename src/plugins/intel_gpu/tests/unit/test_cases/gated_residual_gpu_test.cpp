@@ -1275,13 +1275,15 @@ TEST_P(gated_residual_write_read_test, matches_separate_write_and_read) {
     ASSERT_EQ(fused_inst->outputs_memory_count(), tc.write_gate ? 3U : 2U);
 
     // One node: the WRITE kernel first and then the stages of the READ, unless the READ applies the WRITE itself:
-    // the decode DOWN_PROJ folds RBAR in (the one-token GEMV pair or the gemv-tier fused RBAR), or the 3-dispatch
-    // pipeline's gr_rbar fuses it (GR_RBAR_FUSED_WRITE).
+    // the decode DOWN_PROJ folds RBAR in (the one-token GEMV pair or the gemv-tier fused RBAR), the 3-dispatch
+    // pipeline's gr_rbar fuses it (GR_RBAR_FUSED_WRITE), or the single-kernel gr_read_dpas fuses it (GR_RD_FUSED_WRITE).
     const bool gemv_pair = tc.wtype == 8 && runs_gemv_pair(p.rows, p.D, p.L, true, tc.write_gate);
     const bool fused_rbar = !gemv_pair && tc.wtype != 0 && runs_fused_rbar(p.rows, p.D, p.L, tc.wtype == 4, tc.write_gate);
     const auto read_stages = executed_stages(*separate_net, "read");
     const bool rbar_fused_write =
         !gemv_pair && !fused_rbar && std::find(read_stages.begin(), read_stages.end(), "RBAR") != read_stages.end();
+    const bool read_dpas_fused_write =
+        !gemv_pair && !fused_rbar && std::find(read_stages.begin(), read_stages.end(), "READ_DPAS") != read_stages.end();
     const bool write_in_read = gemv_pair || fused_rbar || rbar_fused_write;
     std::vector<std::string> expected_stages;
     if (gemv_pair) {
@@ -1290,11 +1292,11 @@ TEST_P(gated_residual_write_read_test, matches_separate_write_and_read) {
         expected_stages = {"DOWN_PROJ", "UP_PROJ"};
     } else {
         expected_stages = read_stages;
-        if (!rbar_fused_write) {
+        if (!rbar_fused_write && !read_dpas_fused_write) {
             expected_stages.insert(expected_stages.begin(), "WRITE");
         }
     }
-    if (write_in_read) {
+    if (write_in_read || read_dpas_fused_write) {
         EXPECT_EQ(read_stages, expected_stages) << "the separate READ takes the same route";
     }
     EXPECT_EQ(executed_stages(*fused_net, "fused"), expected_stages);
