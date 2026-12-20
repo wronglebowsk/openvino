@@ -6,7 +6,9 @@
 
 #include <node.h>
 
-#include <atomic>
+#if defined(__linux__)
+#    include <atomic>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -126,8 +128,10 @@ private:
     size_t zp_group_size = 1U;
     size_t scale_group_size = 1U;
     size_t m_threads_num = 0LU;
+#if defined(__linux__)
     std::atomic<const void*> m_advisedDataPtr{nullptr};
     std::atomic<const void*> m_advisedScalePtr{nullptr};
+#endif
 
     std::shared_ptr<jitGatherKernelBase> jitKernel;
 };

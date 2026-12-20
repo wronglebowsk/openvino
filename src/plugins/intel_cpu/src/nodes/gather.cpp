@@ -52,6 +52,7 @@
 #endif
 
 #if defined(__linux__)
+#    include <array>
 #    include <cerrno>
 #    include <sys/mman.h>
 #    include <sys/syscall.h>

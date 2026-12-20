@@ -319,22 +319,56 @@
 
 namespace ov::intel_cpu {
 
-// Preserves f16/bf16 Constants marked with keep_const_precision through ConstantFolding after ConvertPrecision
-// inserts a Convert(f16/bf16 -> f32), preventing large mmap'd decompression scales from expanding into f32 RAM.
+namespace {
+bool is_gather_scale_convert(const std::shared_ptr<ov::Node>& conv_node) {
+    for (const auto& user : conv_node->get_users()) {
+        if (ov::is_type<ov::op::internal::GatherCompressed>(user)) {
+            return true;
+        }
+        auto cur = user;
+        if (ov::is_type<ov::op::v1::Reshape>(cur) && cur->get_users().size() == 1) {
+            cur = cur->get_users().front();
+        }
+        if (ov::is_type<ov::op::v1::Multiply>(cur)) {
+            for (const auto& mul_user : cur->get_users()) {
+                if (ov::is_type_any_of<ov::op::v1::Gather, ov::op::v7::Gather, ov::op::v8::Gather>(mul_user)) {
+                    return true;
+                }
+                if (ov::is_type<ov::op::v1::Reshape>(mul_user)) {
+                    for (const auto& r_user : mul_user->get_users()) {
+                        if (ov::is_type_any_of<ov::op::v1::Gather, ov::op::v7::Gather, ov::op::v8::Gather>(r_user)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+}  // namespace
+
+// Preserves f16/bf16 Constants marked with keep_const_precision on Gather decompression scales through
+// ConstantFolding after ConvertPrecision inserts Convert(f16/bf16 -> f32), preventing large mmap'd scales
+// from expanding into f32 anonymous RAM.
 class DisableKeepConstScaleConvertFolding : public ov::pass::MatcherPass {
 public:
     OPENVINO_MATCHER_PASS_RTTI("ov::intel_cpu::DisableKeepConstScaleConvertFolding");
     DisableKeepConstScaleConvertFolding() {
         auto c = ov::pass::pattern::wrap_type<ov::op::v0::Constant>(
             ov::pass::pattern::type_matches_any({ov::element::f16, ov::element::bf16}));
-        auto conv = ov::pass::pattern::wrap_type<ov::op::v0::Convert>({c}, ov::pass::pattern::type_matches(ov::element::f32));
+        auto conv =
+            ov::pass::pattern::wrap_type<ov::op::v0::Convert>({c}, ov::pass::pattern::type_matches(ov::element::f32));
         ov::matcher_pass_callback callback = [c](ov::pass::pattern::Matcher& m) {
             const auto& pm = m.get_pattern_value_map();
             auto const_node = pm.at(c).get_node_shared_ptr();
-            if (!ov::is_keep_const_precision(const_node)) {
+            if (!ov::is_keep_const_precision(const_node) || ov::shape_size(const_node->get_shape()) <= 1) {
                 return false;
             }
             auto conv_node = m.get_match_root();
+            if (!is_gather_scale_convert(conv_node)) {
+                return false;
+            }
             ov::pass::disable_constant_folding(conv_node);
             return false;
         };
@@ -378,6 +412,7 @@ public:
             auto new_args = gather->input_values();
             new_args[3] = scale_const;
             auto new_gather = gather->clone_with_new_inputs(new_args);
+            new_gather->set_friendly_name(gather->get_friendly_name() + "_gather");
             auto out_conv = std::make_shared<ov::op::v0::Convert>(new_gather, ov::element::f32);
             out_conv->set_friendly_name(gather->get_friendly_name());
             ov::copy_runtime_info(gather, {new_gather, out_conv});
@@ -790,6 +825,7 @@ void Transformations::PreLpt(const std::vector<ov::element::Type>& defaultPrecis
     CPU_REGISTER_PASS_COMMON(manager, ov::pass::EliminateConvert);
     CPU_REGISTER_PASS_COMMON(manager, ov::pass::EliminateIdentityConvert);
     CPU_REGISTER_PASS_COMMON(manager, DisableKeepConstScaleConvertFolding);
+    CPU_REGISTER_PASS_COMMON(manager, PeelGatherCompressedScaleConvert);
     ov::pass::ConvertPagedAttnInputs::KVCacheConfig cacheConfig;
     cacheConfig.keyCachePrecision = config.keyCachePrecision;
     cacheConfig.valueCachePrecision = config.valueCachePrecision;
