@@ -1349,6 +1349,8 @@ INSTANTIATE_TEST_SUITE_P(smoke,
                                            gr_write_read_case{2, 256, 256, true, 4},   // compressed K-permuted 2-token MTP (GR_KPERM=1)
                                            gr_write_read_case{3, 64, 32, false, 4},    // the same without a write gate
                                            gr_write_read_case{0, 64, 32, true, 4},     // compressed predequantized single kernel: rows > 5 * EUs
+                                           gr_write_read_case{0, 64, 32, false, 4},    // compressed predequantized single kernel without a write gate
+                                           gr_write_read_case{0, 256, 256, true, 4},   // multi-K32 packed W_up + fused WRITE
                                            gr_write_read_case{7, 128, 32, true, 8},    // 8-bit gemv: DOWN_PROJ applies the WRITE
                                            gr_write_read_case{1, 2048, 256, true, 8},  // one token: the GEMV pair applies the WRITE
                                            gr_write_read_case{1, 2048, 256, false, 8}));

@@ -1490,6 +1490,7 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
             }
 #endif
 
+#ifdef ENABLE_ONEDNN_FOR_GPU
             // Avoid fusing an eltwise peer whose broadcast pattern prevents oneDNN from collapsing
             // outer batch dimensions into a small inner M for a 3D+ FullyConnected with 2D weights.
             // E.g. FC [B, 4, N] x [K, N] + peer [B, 1, N] with large/dynamic B: the peer varies along B
@@ -1544,6 +1545,7 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
                     can_fuse_parents[i] = false;
                 }
             }
+#endif
 
             // We should have at least one node to fuse
             if (!can_fuse_parents[0] && !can_fuse_parents[1]) {

@@ -3189,7 +3189,7 @@ public:
 
         // Upload metadata: row_lut for scatter_reduce, token list for gather, end-offsets for OneDNN.
         // On an in-order queue, waiting on the final copy guarantees the preceding two host buffers are also done.
-        const bool sync_each_upload = stream.get_queue_type() != QueueTypes::in_order;
+        const bool sync_each_upload = stream.get_queue_type() != QueueTypes::in_order || grouped_offsets_cpu.empty();
         intermediates_memories[MOE_INTERNAL_BUFFER_ROW_LUT]
             ->copy_from(stream, row_lut_cpu.data(), 0, 0, row_lut_cpu.size() * sizeof(row_lut_cpu[0]), sync_each_upload);
         intermediates_memories[MOE_INTERNAL_BUFFER_TOKEN_IDX_PER_EXPERT]
@@ -3382,9 +3382,6 @@ public:
             const auto local_threads_count =
                 MoeScatterReductionRowLut::get_dispatch(instance.get_impl_params()->get_device_info().max_work_group_size, static_cast<size_t>(_hidden_size))
                     .local_threads;
-            const bool needs_scatter_event = !_has_shared_expert
-                                                 ? instance.needs_completion_event()
-                                                 : (_weight_provider->is_offloaded() || stream.get_queue_type() != QueueTypes::in_order);
 
             ret_event = execute_stage(
                 {ret_event},
@@ -3394,7 +3391,7 @@ public:
                 {instance.output_memory_ptr(0)},
                 {token_num * local_threads_count, 1, 1},
                 {local_threads_count, 1, 1},
-                needs_scatter_event);
+                true /*needs_completion_event*/);
         }
 
         return ret_event;
@@ -3649,12 +3646,19 @@ public:
         }
 
         if (_has_shared_expert) {
-            // Shared expert's down_proj uses sum post-op (output += result), so scatter_reduce must
-            // finish before it. On an in-order queue, stream and stream.get_onednn_stream() wrap the
-            // same cl_command_queue, so submission order guarantees execution order without a host wait.
-            // Keep the explicit wait only for OTD or non-in-order queues.
-            if (is_grouped_gemm(impl) && ret_env &&
-                (_weight_provider->is_offloaded() || stream.get_queue_type() != QueueTypes::in_order)) {
+            // Shared expert's down_proj uses sum post-op (output += result), so the
+            // scatter_reduce must have written the MoE output first.  Both are on the
+            // same in-order OCL queue, so submission order guarantees execution order.
+            // No explicit wait() is needed — the in-order queue serializes all GPU work,
+            // and any subsequent primitive on the same queue will see the completed output.
+            if (is_grouped_gemm(impl) && ret_env) {
+                // ensure grouped GEMM fully completes before executing shared expert, which relies on its output being ready;
+                // For grouped_gemm path, scatter_reduce (OCL) is preceded by multiple OCL <--> OneDNN
+                // transitions inside exec_grouped_gemm_cpu_mask_gen. The implicit ordering between
+                // the OCL queue and OneDNN's stream cannot be relied upon across this many
+                // back-and-forth submissions, so the shared expert's down_proj sum post-op
+                // (which reads+writes final_hidden_states) can race with scatter_reduce.
+                // Force the scatter_reduce write to be visible before submitting the shared expert.
                 ret_env->wait();
             }
             return execute_shared_expert(stream, instance, scratch, token_num, ret_env);
